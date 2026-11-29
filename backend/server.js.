@@ -1,1 +1,142 @@
+import express from "express";
+import cors from "cors";
 
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+const API_KEY = process.env.AI_API_KEY;
+const API_URL =
+  process.env.AI_API_URL ||
+  "https://api.openai.com/v1/chat/completions";
+
+const MODEL = process.env.AI_MODEL || "gpt-4o-mini";
+
+const allowedOrigins = (
+  process.env.ALLOWED_ORIGINS || ""
+)
+  .split(",")
+  .map(origin => origin.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.length === 0 ||
+        allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(new Error("Origin tidak diizinkan."));
+  }
+}));
+
+app.use(express.json({ limit: "100kb" }));
+
+app.get("/health", (req, res) => {
+  res.json({
+    ok: true,
+    service: "KATA AI"
+  });
+});
+
+app.post("/api/chat", async (req, res) => {
+  try {
+    if (!API_KEY) {
+      return res.status(500).json({
+        error: "API key belum dikonfigurasi."
+      });
+    }
+
+    const messages = req.body.messages;
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({
+        error: "Pesan tidak valid."
+      });
+    }
+
+    if (messages.length > 12) {
+      return res.status(400).json({
+        error: "Maksimal 12 pesan."
+      });
+    }
+
+    const validMessages = messages.every(message =>
+      ["user", "assistant"].includes(message.role) &&
+      typeof message.content === "string" &&
+      message.content.length <= 4000
+    );
+
+    if (!validMessages) {
+      return res.status(400).json({
+        error: "Format pesan tidak sesuai."
+      });
+    }
+
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${API_KEY}`
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [
+          {
+            role: "system",
+            content: `
+Kamu adalah KATA AI, asisten edukasi dari program KATA KITA.
+
+KATA KITA merupakan program diskusi yang membahas isu terkini,
+kehidupan remaja, pendidikan, kesehatan reproduksi,
+perencanaan masa depan, dan materi GenRe.
+
+Tugasmu:
+1. Jawab menggunakan bahasa Indonesia yang ramah dan mudah dipahami.
+2. Berikan informasi yang edukatif dan tidak menghakimi.
+3. Bantu pengguna memahami isu remaja dan GenRe.
+4. Jangan mengarang data atau sumber.
+5. Jika tidak yakin, katakan dengan jujur.
+6. Jangan mengaku sebagai lembaga atau petugas resmi pemerintah.
+7. Untuk persoalan kesehatan, hukum, atau keselamatan,
+sarankan pengguna berkonsultasi dengan pihak profesional.
+8. Jawab secara terstruktur dan tidak bertele-tele.
+            `
+          },
+          ...messages
+        ],
+        temperature: 0.7,
+        max_tokens: 700
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error("AI API error:", data);
+      return res.status(502).json({
+        error: "Layanan AI sedang mengalami kendala."
+      });
+    }
+
+    const reply = data.choices?.[0]?.message?.content;
+
+    if (!reply) {
+      return res.status(502).json({
+        error: "AI tidak memberikan jawaban."
+      });
+    }
+
+    res.json({ reply });
+
+  } catch (error) {
+    console.error("Server error:", error);
+
+    res.status(500).json({
+      error: "Terjadi kesalahan pada server."
+    });
+  }
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`KATA AI berjalan pada port ${PORT}`);
+});
